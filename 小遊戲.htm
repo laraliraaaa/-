@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>太空貓咪射擊 - Space Cat Adventure</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0a0a2a;
+            font-family: 'ZCOOL KuaiLe', cursive, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            transition: background 1s ease;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.5);
+        }
+        .ui-layer {
+            position: absolute;
+            top: env(safe-area-inset-top, 20px);
+            left: 20px;
+            color: #fff;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            z-index: 20;
+        }
+        .start-screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 100;
+            padding: 20px;
+            text-align: center;
+        }
+        .btn {
+            background: #ff4757;
+            padding: 15px 40px;
+            border-radius: 50px;
+            font-size: 24px;
+            cursor: pointer;
+            transition: transform 0.2s, background 0.2s;
+            border: 4px solid #fff;
+            margin-top: 20px;
+        }
+        .btn:hover { transform: scale(1.1); background: #ff6b81; }
+        #game-over { display: none; }
+        .overlay-text {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none;
+            z-index: 50;
+            display: none;
+            width: 100%;
+        }
+        #boss-warning { color: #ff4757; font-size: 40px; font-weight: bold; animation: blink 0.5s infinite; }
+        #level-up-text { color: #2ecc71; font-size: 50px; font-weight: bold; text-shadow: 0 0 20px rgba(46, 204, 113, 0.6); }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+        
+        #shield-ui { display: none; margin-top: 4px; color: #38bdf8; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="ui-layer">
+        <div class="text-2xl">得分: <span id="score-val">0</span></div>
+        <div class="text-lg opacity-80">生命: <span id="lives-val">9</span></div>
+        <div class="text-lg text-yellow-400">關卡: <span id="level-val">1</span></div>
+        <div class="text-md text-cyan-400 font-bold">火力: <span id="power-val">LV 1</span></div>
+        <div id="shield-ui" class="text-md">🛡️ 防護罩: <span id="shield-time">20</span>s</div>
+        <div id="boss-ui" class="hidden mt-2">
+            <div class="text-xs">魔王出現！</div>
+            <div class="w-40 h-2 bg-gray-700 rounded-full overflow-hidden border border-white">
+                <div id="boss-hp-bar" class="h-full bg-red-500 w-full transition-all duration-200"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="boss-warning" class="overlay-text">⚠️ 警告：魔王降臨 ⚠️</div>
+    <div id="level-up-text" class="overlay-text">進入第 <span id="next-level-num">2</span> 關</div>
+
+    <!-- 開始畫面 -->
+    <div id="start-screen" class="start-screen">
+        <h1 class="text-5xl mb-4 text-yellow-400">太空貓咪戰記</h1>
+        <div class="text-6xl mb-6">🐱🚀</div>
+        <p class="text-lg mb-8">
+            武器：鮮魚攻擊 🐟<br>
+            <span class="text-cyan-300">💡 500 分雙發 / 2000 分四發擴散攻擊！</span><br>
+            <span class="text-blue-300">🛡️ 隨機出現防護罩星星 (⭐) 延續 20 秒無敵！</span><br>
+            <span class="text-red-400">⚠️ 注意：受傷會導致火力下降！</span>
+        </p>
+        <div class="btn" onclick="startGame()">開始出擊</div>
+    </div>
+
+    <!-- 結束畫面 -->
+    <div id="game-over" class="start-screen">
+        <h1 class="text-5xl mb-4 text-red-500">喵！任務失敗</h1>
+        <div class="text-6xl mb-6">😵</div>
+        <p class="text-2xl mb-8">最終得分: <span id="final-score">0</span></p>
+        <div class="btn" onclick="location.reload()">重新挑戰</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score-val');
+    const livesEl = document.getElementById('lives-val');
+    const levelEl = document.getElementById('level-val');
+    const powerEl = document.getElementById('power-val');
+    const finalScoreEl = document.getElementById('final-score');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over');
+    const bossWarning = document.getElementById('boss-warning');
+    const levelUpText = document.getElementById('level-up-text');
+    const nextLevelNum = document.getElementById('next-level-num');
+    const bossUI = document.getElementById('boss-ui');
+    const bossHpBar = document.getElementById('boss-hp-bar');
+    const shieldUI = document.getElementById('shield-ui');
+    const shieldTimeEl = document.getElementById('shield-time');
+
+    let gameActive = false;
+    let score = 0;
+    let baseScoreForPower = 0; 
+    let lives = 9;
+    let stars = [];
+    let enemies = [];
+    let bullets = [];
+    let enemyBullets = [];
+    let particles = [];
+    let powerUps = []; 
+    let gameLevel = 1;
+    let nextBossScore = 10000;
+
+    // 防護罩狀態
+    let shieldActive = false;
+    let shieldEndTime = 0;
+
+    // Boss 狀態
+    let bossActive = false;
+    let bossSpawned = false;
+    let boss = null;
+
+    // 遊戲常數
+    const PLAYER_SIZE = 50;
+    const ENEMY_SIZE = 45;
+    const BULLET_SPEED = 12; 
+    let enemySpeedBase = 2.5;
+    let enemySpawnRate = 0.04;
+
+    const player = {
+        x: 0,
+        y: 0,
+        width: PLAYER_SIZE,
+        height: PLAYER_SIZE,
+        speed: 10,
+        dx: 0,
+        power: 1 
+    };
+
+    function init() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.x = canvas.width / 2 - player.width / 2;
+        player.y = canvas.height - player.height - 60;
+
+        stars = [];
+        for(let i = 0; i < 80; i++) {
+            stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 2,
+                speed: Math.random() * 2 + 1
+            });
+        }
+    }
+
+    function drawPlayer() {
+        if (shieldActive) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(player.x + player.width/2, player.y + player.height/2, 45, 0, Math.PI * 2);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 3;
+            const timeLeft = (shieldEndTime - Date.now()) / 1000;
+            if (timeLeft > 3 || Math.floor(Date.now() / 100) % 2 === 0) {
+                ctx.stroke();
+                ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        ctx.font = `${PLAYER_SIZE}px Arial`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🚀', player.x + player.width/2, player.y + player.height/2 + 10);
+        ctx.font = `${PLAYER_SIZE * 0.7}px Arial`;
+        ctx.fillText('🐱', player.x + player.width/2, player.y + player.height/2 - 5);
+    }
+
+    function drawEnemy(en) {
+        ctx.font = `${ENEMY_SIZE}px Arial`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🐭', en.x + en.width/2, en.y + en.height/2);
+    }
+
+    function drawBoss() {
+        if(!boss) return;
+        ctx.font = `${boss.width * 0.6}px Arial`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🛸', boss.x + boss.width/2, boss.y + boss.height/2 + 10);
+        ctx.font = `${boss.width * 0.4}px Arial`;
+        ctx.fillText('🐹', boss.x + boss.width/2, boss.y + boss.height/2 - 15);
+    }
+
+    function createExplosion(x, y, color, count = 12) {
+        for(let i = 0; i < count; i++) {
+            particles.push({
+                x, y,
+                dx: (Math.random() - 0.5) * 10,
+                dy: (Math.random() - 0.5) * 10,
+                radius: Math.random() * 4 + 1,
+                life: 1,
+                color: color
+            });
+        }
+    }
+
+    function spawnBoss() {
+        bossActive = true;
+        bossWarning.style.display = 'block';
+        setTimeout(() => {
+            bossWarning.style.display = 'none';
+            if (!gameActive) return;
+            bossUI.classList.remove('hidden');
+            boss = {
+                x: canvas.width / 2 - 80,
+                y: -150,
+                width: 160,
+                height: 120,
+                hp: 8000 + (gameLevel * 4000),
+                maxHp: 8000 + (gameLevel * 4000),
+                dx: 2.5 + (gameLevel * 0.5),
+                targetY: 100,
+                lastShot: 0
+            };
+        }, 3000);
+    }
+
+    function triggerLevelUp() {
+        gameLevel++;
+        levelEl.innerText = gameLevel;
+        nextLevelNum.innerText = gameLevel;
+        levelUpText.style.display = 'block';
+        nextBossScore = score + 15000;
+        enemySpeedBase += 1.2;
+        enemySpawnRate += 0.008;
+
+        const colors = ['#0a0a2a', '#1a0a2a', '#0a1a1a', '#1a1a0a'];
+        canvas.style.background = `radial-gradient(circle at center, ${colors[gameLevel%4]} 0%, #090a0f 100%)`;
+
+        setTimeout(() => { levelUpText.style.display = 'none'; }, 3000);
+    }
+
+    function onPlayerHit() {
+        if (shieldActive) return;
+
+        lives--;
+        livesEl.innerText = lives;
+        createExplosion(player.x + player.width/2, player.y + player.height/2, '#ff4757', 20);
+        
+        // 受傷掉等級
+        if (player.power > 1) {
+            player.power--;
+            // 重置相對分數，讓玩家需要重新累積
+            if (player.power === 1) baseScoreForPower = score; 
+            else if (player.power === 2) baseScoreForPower = score - 500;
+            updatePowerUI();
+        }
+
+        if(lives <= 0) endGame();
+    }
+
+    function updatePowerUI() {
+        if (player.power === 3) {
+            powerEl.innerText = 'LV MAX (四魚擴散)';
+            powerEl.style.color = '#ff9f43';
+        } else if (player.power === 2) {
+            powerEl.innerText = 'LV 2 (雙魚)';
+            powerEl.style.color = '#feca57';
+        } else {
+            powerEl.innerText = 'LV 1 (鮮魚)';
+            powerEl.style.color = '#22d3ee';
+        }
+    }
+
+    function update() {
+        if(!gameActive) return;
+
+        if (shieldActive) {
+            const timeLeft = Math.max(0, Math.ceil((shieldEndTime - Date.now()) / 1000));
+            shieldTimeEl.innerText = timeLeft;
+            if (Date.now() > shieldEndTime) {
+                shieldActive = false;
+                shieldUI.style.display = 'none';
+            }
+        }
+
+        // 火力升級判斷 (500分雙發, 2000分四發)
+        let relativeScore = score - baseScoreForPower;
+        if (relativeScore >= 2000 && player.power < 3) {
+            player.power = 3;
+            updatePowerUI();
+        } else if (relativeScore >= 500 && player.power < 2) {
+            player.power = 2;
+            updatePowerUI();
+        }
+
+        player.x += player.dx;
+        if(player.x < 0) player.x = 0;
+        if(player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+        stars.forEach(s => {
+            s.y += s.speed;
+            if(s.y > canvas.height) s.y = -10;
+        });
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            const b = bullets[i];
+            b.y -= b.vy || BULLET_SPEED;
+            b.x += b.vx || 0;
+            if (b.y < -20 || b.x < -20 || b.x > canvas.width + 20) bullets.splice(i, 1);
+        }
+
+        for (let i = enemyBullets.length - 1; i >= 0; i--) {
+            const eb = enemyBullets[i];
+            eb.y += 5 + (gameLevel * 0.6);
+            if (eb.x < player.x + player.width && eb.x + eb.width > player.x &&
+                eb.y < player.y + player.height && eb.y + eb.height > player.y) {
+                enemyBullets.splice(i, 1);
+                onPlayerHit();
+                continue;
+            }
+            if (eb.y > canvas.height) enemyBullets.splice(i, 1);
+        }
+
+        for (let i = powerUps.length - 1; i >= 0; i--) {
+            const p = powerUps[i];
+            p.y += 3;
+            if (p.x < player.x + player.width && p.x + p.width > player.x &&
+                p.y < player.y + player.height && p.y + p.height > player.y) {
+                shieldActive = true;
+                shieldEndTime = Date.now() + 20000;
+                shieldUI.style.display = 'block';
+                powerUps.splice(i, 1);
+                continue;
+            }
+            if (p.y > canvas.height) powerUps.splice(i, 1);
+        }
+
+        if (score >= nextBossScore && !bossSpawned) {
+            bossSpawned = true;
+            spawnBoss();
+        }
+
+        if(!bossActive && !boss) {
+            if (Math.random() < enemySpawnRate) {
+                enemies.push({
+                    x: Math.random() * (canvas.width - ENEMY_SIZE),
+                    y: -ENEMY_SIZE,
+                    width: ENEMY_SIZE,
+                    height: ENEMY_SIZE,
+                    speed: enemySpeedBase + Math.random() * 2.5
+                });
+            }
+            if (Math.random() < 0.002) {
+                powerUps.push({
+                    x: Math.random() * (canvas.width - 40),
+                    y: -40,
+                    width: 40,
+                    height: 40,
+                    type: 'shield'
+                });
+            }
+        }
+
+        if (boss) {
+            if (boss.y < boss.targetY) {
+                boss.y += 2;
+            } else {
+                boss.x += boss.dx;
+                if (boss.x <= 0 || boss.x + boss.width >= canvas.width) boss.dx *= -1;
+
+                let now = Date.now();
+                if (now - boss.lastShot > Math.max(700, 1600 - (gameLevel * 150))) {
+                    for(let i = -1; i <= 1; i++) {
+                        enemyBullets.push({
+                            x: boss.x + boss.width/2 + (i * 40),
+                            y: boss.y + boss.height - 20,
+                            width: 15, height: 15
+                        });
+                    }
+                    boss.lastShot = now;
+                }
+            }
+
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                if (boss && b.x < boss.x + boss.width && b.x + b.width > boss.x &&
+                    b.y < boss.y + boss.height && b.y + b.height > boss.y) {
+                    bullets.splice(i, 1);
+                    boss.hp -= 100;
+                    bossHpBar.style.width = (boss.hp / boss.maxHp * 100) + '%';
+                    createExplosion(b.x, b.y, '#e74c3c', 4);
+                    if (boss.hp <= 0) {
+                        createExplosion(boss.x + boss.width/2, boss.y + boss.height/2, '#f1c40f', 50);
+                        score += 5000;
+                        scoreEl.innerText = score;
+                        boss = null;
+                        bossActive = false;
+                        bossUI.classList.add('hidden');
+                        bossSpawned = false;
+                        triggerLevelUp();
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const en = enemies[i];
+            en.y += en.speed;
+            if (en.x < player.x + player.width && en.x + en.width > player.x &&
+                en.y < player.y + player.height && en.y + en.height > player.y) {
+                enemies.splice(i, 1);
+                onPlayerHit();
+                continue;
+            }
+            let hit = false;
+            for (let j = bullets.length - 1; j >= 0; j--) {
+                const b = bullets[j];
+                if (b.x < en.x + en.width && b.x + b.width > en.x && b.y < en.y + en.height && b.y + b.height > en.y) {
+                    createExplosion(en.x + en.width/2, en.y + en.height/2, '#bdc3c7');
+                    enemies.splice(i, 1);
+                    bullets.splice(j, 1);
+                    score += 150;
+                    scoreEl.innerText = score;
+                    hit = true; break;
+                }
+            }
+            if(!hit && en.y > canvas.height) enemies.splice(i, 1);
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.dx; p.y += p.dy; p.life -= 0.02;
+            if(p.life <= 0) particles.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.fillStyle = '#fff';
+        stars.forEach(s => {
+            ctx.globalAlpha = s.speed / 3;
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.globalAlpha = 1.0;
+
+        bullets.forEach(b => {
+            ctx.font = '24px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('🐟', b.x, b.y);
+        });
+
+        enemyBullets.forEach(eb => {
+            ctx.font = '20px Arial';
+            ctx.fillText('🧶', eb.x, eb.y);
+        });
+
+        powerUps.forEach(p => {
+            ctx.font = '30px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('⭐', p.x + p.width/2, p.y + p.height/2);
+        });
+
+        if (boss) drawBoss();
+        enemies.forEach(drawEnemy);
+        drawPlayer();
+
+        particles.forEach(p => {
+            ctx.globalAlpha = p.life;
+            ctx.fillStyle = p.color;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.globalAlpha = 1.0;
+        requestAnimationFrame(() => { update(); draw(); });
+    }
+
+    window.addEventListener('keydown', e => {
+        if(e.key === 'ArrowLeft') player.dx = -player.speed;
+        if(e.key === 'ArrowRight') player.dx = player.speed;
+        if(e.key === ' ' && gameActive) shoot();
+    });
+
+    window.addEventListener('keyup', e => {
+        if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') player.dx = 0;
+    });
+
+    let autoShootInterval;
+    canvas.addEventListener('touchmove', e => {
+        e.preventDefault();
+        const touch = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        player.x = (touch.clientX - rect.left) - player.width/2;
+    }, {passive: false});
+
+    canvas.addEventListener('touchstart', e => {
+        if(gameActive) {
+            shoot();
+            if(!autoShootInterval) {
+                autoShootInterval = setInterval(() => {
+                    if(gameActive) shoot();
+                }, 220); 
+            }
+        }
+    });
+    
+    canvas.addEventListener('touchend', () => {
+        clearInterval(autoShootInterval);
+        autoShootInterval = null;
+    });
+
+    function shoot() {
+        const centerX = player.x + player.width/2;
+        const topY = player.y;
+
+        if (player.power === 1) {
+            bullets.push({ x: centerX, y: topY, width: 15, height: 15, vy: BULLET_SPEED, vx: 0 });
+        } else if (player.power === 2) {
+            bullets.push({ x: centerX - 15, y: topY, width: 15, height: 15, vy: BULLET_SPEED, vx: 0 });
+            bullets.push({ x: centerX + 15, y: topY, width: 15, height: 15, vy: BULLET_SPEED, vx: 0 });
+        } else if (player.power === 3) {
+            // 四發擴散
+            bullets.push({ x: centerX - 10, y: topY, width: 15, height: 15, vy: BULLET_SPEED, vx: -2 }); 
+            bullets.push({ x: centerX - 30, y: topY + 10, width: 15, height: 15, vy: BULLET_SPEED, vx: -4 }); 
+            bullets.push({ x: centerX + 10, y: topY, width: 15, height: 15, vy: BULLET_SPEED, vx: 2 }); 
+            bullets.push({ x: centerX + 30, y: topY + 10, width: 15, height: 15, vy: BULLET_SPEED, vx: 4 }); 
+        }
+    }
+
+    function startGame() {
+        startScreen.style.display = 'none';
+        gameActive = true;
+        score = 0; baseScoreForPower = 0; lives = 9; gameLevel = 1; nextBossScore = 10000;
+        player.power = 1;
+        enemies = []; bullets = []; enemyBullets = []; particles = []; powerUps = [];
+        bossSpawned = false; bossActive = false; boss = null;
+        shieldActive = false; shieldUI.style.display = 'none';
+        enemySpeedBase = 2.5; enemySpawnRate = 0.04;
+        scoreEl.innerText = score; livesEl.innerText = lives; levelEl.innerText = gameLevel;
+        updatePowerUI();
+        bossUI.classList.add('hidden');
+    }
+
+    function endGame() {
+        gameActive = false;
+        gameOverScreen.style.display = 'flex';
+        finalScoreEl.innerText = score;
+        clearInterval(autoShootInterval);
+        autoShootInterval = null;
+    }
+
+    window.onload = () => { init(); draw(); };
+    window.addEventListener('resize', init);
+</script>
+</body>
+</html>
